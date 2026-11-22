@@ -72,7 +72,7 @@ export async function loadLogConfig() {
 }
 
 /**
- * Attaches IPC event listeners on the master process to receive logs from workers.
+ * Attaches IPC event listeners on the primary process to receive logs from workers.
  */
 function setupIPCListeners() {
     if (server?.isPrimary) {
@@ -135,7 +135,7 @@ function unpatchConsole() {
 }
 
 /**
- * Dispatches a log entry from either master or worker process.
+ * Dispatches a log entry from either primary or worker process.
  *
  * @param {string} level - Log severity level ('info', 'warn', 'error')
  * @param {string} message - Formatted log message text
@@ -144,7 +144,7 @@ function unpatchConsole() {
 export function log(level = 'info', message = '', metadata = null) {
     if (isLoggingInternal) return;
 
-    const sourceWorker = server?.isPrimary ? 'master' : (server?.workerId || 1);
+    const sourceWorker = server?.isPrimary ? 'primary' : (server?.workerId || 1);
 
     const logEntry = {
         timestamp: Date.now(),
@@ -155,7 +155,7 @@ export function log(level = 'info', message = '', metadata = null) {
     };
 
     if (!server?.isPrimary) {
-        // Worker Process: Relay log entry to Master Orchestrator over IPC
+        // Worker Process: Relay log entry to Primary Orchestrator over IPC
         if (typeof server?.send === 'function') {
             server.send({
                 method: 'server.log',
@@ -172,7 +172,7 @@ export function log(level = 'info', message = '', metadata = null) {
             }
         }
     } else {
-        // Master Process: Append directly to local log queue
+        // Primary Process: Append directly to local log queue
         enqueueLog(logEntry);
     }
 }
@@ -202,7 +202,7 @@ export function enqueueLog(logEntry) {
 }
 
 /**
- * Configures interval timer for periodic buffer flushing on the master node.
+ * Configures interval timer for periodic buffer flushing on the primary node.
  */
 function setupFlushTimer() {
     if (!server?.isPrimary) return;
@@ -232,7 +232,7 @@ export async function save() {
         const pendingLogs = [...logQueue];
         logQueue = [];
 
-        // Maintain capped ring buffer of recent logs on Master
+        // Maintain capped ring buffer of recent logs on Primary
         recentLogs = [...recentLogs, ...pendingLogs].slice(-logConfig.maxLogs);
 
         // Persist updated log ring buffer to the server object in DB
