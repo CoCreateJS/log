@@ -51,10 +51,10 @@ export async function loadLogConfig() {
     const sysConfig = await config.get('logger');
 
     let dbConfig = null;
-    if (server && server.organization_id) {
+    if (server && server.organizationId) {
         dbConfig = await config.query({
             type: 'logger',
-            organization_id: server.organization_id,
+            organizationId: server.organizationId,
             server: server.host,
             cluster: server.cluster_id
         });
