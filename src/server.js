@@ -237,7 +237,7 @@ export async function save() {
 
         // Persist updated log ring buffer to the server object in DB
         const payload = server.state.getServerObject({ logs: recentLogs });
-        await server.crud.send(payload);
+        await server.db.execute(payload);
     } finally {
         isLoggingInternal = false;
     }
