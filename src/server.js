@@ -17,7 +17,6 @@
  ********************************************************************************/
 
 import util from 'node:util';
-import config from '@cocreate/config';
 import { dotNotationToObject } from '@cocreate/utils';
 
 let server = null;
@@ -42,22 +41,17 @@ const originalConsole = {
 };
 
 /**
- * Loads system configuration using @cocreate/config and queries database overrides
+ * Loads system configuration using the server Config API and queries database overrides
  * for 'logger' configurations.
  *
  * @returns {Promise<Object>} Resolved logging configuration object
  */
 export async function loadLogConfig() {
-    const sysConfig = await config.get('logger');
+    const sysConfig = await server.config.get('logger');
 
     let dbConfig = null;
     if (server && server.organizationId) {
-        dbConfig = await config.query({
-            type: 'logger',
-            organizationId: server.organizationId,
-            server: server.host,
-            cluster: server.cluster_id
-        });
+        dbConfig = await server.config.query('logger');
     }
 
     if (sysConfig) {

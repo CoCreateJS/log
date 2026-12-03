@@ -44,7 +44,6 @@
   },
   "homepage": "https://CoCreateJS.com/docs/log",
   "dependencies": {
-    "@cocreate/config": "^2.0.1",
     "@cocreate/utils": "^2.0.2"
   }
 }
