@@ -158,13 +158,13 @@ export function log(level = 'info', message = '', metadata = null) {
         // Worker Process: Relay log entry to Primary Orchestrator over IPC
         if (typeof server?.send === 'function') {
             server.send({
-                method: 'server.log',
+                execute: 'server.log',
                 log: logEntry
             });
         } else if (process.send && process.connected) {
             try {
                 process.send({
-                    method: 'server.log',
+                    execute: 'server.log',
                     log: logEntry
                 });
             } catch (err) {
