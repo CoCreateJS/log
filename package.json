@@ -1,13 +1,17 @@
 {
   "name": "@cocreate/log",
   "version": "2.0.0",
-  "description": "Client and server logging utilities for CoCreate.",
+  "description": "Shared package for CoCreate server and browser logging, including server console capture, worker log relay, and persisted server-state reporting.",
   "keywords": [
-    "cocreate",
+    "javascript",
+    "nodejs",
     "logging",
-    "client-errors",
+    "observability",
     "error-reporting",
-    "server-logging"
+    "worker-threads",
+    "browser",
+    "server",
+    "cocreatejs"
   ],
   "publishConfig": {
     "access": "public"
