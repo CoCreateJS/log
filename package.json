@@ -1,6 +1,6 @@
 {
   "name": "@cocreate/log",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Shared package for CoCreate server and browser logging, including server console capture, worker log relay, and persisted server-state reporting.",
   "keywords": [
     "javascript",
