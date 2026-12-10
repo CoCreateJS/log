@@ -48,6 +48,6 @@
   },
   "homepage": "https://CoCreateJS.com/docs/log",
   "dependencies": {
-    "@cocreate/utils": "^2.0.2"
+    "@cocreate/utils": "^3.0.0"
   }
 }
