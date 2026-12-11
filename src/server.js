@@ -230,8 +230,14 @@ export async function save() {
         recentLogs = [...recentLogs, ...pendingLogs].slice(-logConfig.maxLogs);
 
         // Persist updated log ring buffer to the server object in DB
-        const payload = server.state.getServerObject({ logs: recentLogs });
-        await server.db.execute(payload);
+        await server.db.execute({
+            execute: 'db.object.update',
+            array: 'servers',
+            object: { uuid: server.id, logs: recentLogs },
+            upsert: true,
+            organizationId: server.organizationId,
+            host: server.host
+        });
     } finally {
         isLoggingInternal = false;
     }
@@ -275,6 +281,16 @@ export async function init(serverInstance) {
     server.log = log;
 
     await loadLogConfig();
+    if (server.isPrimary) {
+        await server.db.execute({
+            execute: 'db.object.update',
+            array: 'servers',
+            object: { uuid: server.id, logs: [] },
+            upsert: true,
+            organizationId: server.organizationId,
+            host: server.host
+        });
+    }
     setupIPCListeners();
     start();
 
