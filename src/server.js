@@ -17,20 +17,10 @@
  ********************************************************************************/
 
 import util from 'node:util';
-import { dotNotationToObject } from '@cocreate/utils';
 
 let server = null;
-let logQueue = [];
-let recentLogs = [];
-let isLoggingInternal = false; // Recursion guard against infinite loops
-let flushTimer = null;
+let pendingWrites = new Set();
 let isConsolePatched = false;
-
-let logConfig = {
-    maxLogs: 100, // Capped ring buffer size on server document
-    flushIntervalMs: 1500, // Time-window flush in milliseconds
-    maxBatchSize: 20 // Trigger immediate flush if queue exceeds size
-};
 
 // Preserve native console methods for uninhibited terminal stdout/stderr
 const originalConsole = {
@@ -39,44 +29,6 @@ const originalConsole = {
     warn: console.warn.bind(console),
     error: console.error.bind(console)
 };
-
-/**
- * Loads system configuration using the server Config API and queries database overrides
- * for 'logger' configurations.
- *
- * @returns {Promise<Object>} Resolved logging configuration object
- */
-export async function loadLogConfig() {
-    const sysConfig = await server.config.get('logger');
-
-    let dbConfig = null;
-    if (server && server.organizationId) {
-        dbConfig = await server.config.query('logger');
-    }
-
-    if (sysConfig) {
-        dotNotationToObject(logConfig, sysConfig);
-    }
-
-    if (dbConfig) {
-        dotNotationToObject(logConfig, dbConfig);
-    }
-
-    return logConfig;
-}
-
-/**
- * Attaches IPC event listeners on the primary process to receive logs from workers.
- */
-function setupIPCListeners() {
-    if (server?.isPrimary) {
-        server.on('server.log', (message) => {
-            if (message && message.log) {
-                handleIncomingWorkerLog(message.log);
-            }
-        });
-    }
-}
 
 /**
  * Patches global console log/info/warn/error methods to capture stdout/stderr output.
@@ -88,9 +40,6 @@ function patchConsole() {
         return function (...args) {
             // Always execute original console method to print to standard stdout/stderr
             originalFn.apply(console, args);
-
-            // Skip log capture if internal logging recursion flag is active
-            if (isLoggingInternal) return;
 
             try {
                 const message = args.map(arg => {
@@ -129,15 +78,13 @@ function unpatchConsole() {
 }
 
 /**
- * Dispatches a log entry from either primary or worker process.
+ * Captures a log entry in this process.
  *
  * @param {string} level - Log severity level ('info', 'warn', 'error')
  * @param {string} message - Formatted log message text
  * @param {Object|null} metadata - Optional contextual metadata object
  */
 export function log(level = 'info', message = '', metadata = null) {
-    if (isLoggingInternal) return;
-
     const sourceWorker = server?.isPrimary ? 'primary' : (server?.workerId || 1);
 
     const logEntry = {
@@ -148,125 +95,67 @@ export function log(level = 'info', message = '', metadata = null) {
         ...(metadata && typeof metadata === 'object' ? { metadata } : {})
     };
 
-    if (!server?.isPrimary) {
-        // Worker Process: Relay log entry to Primary Orchestrator over IPC
-        if (typeof server?.send === 'function') {
-            server.send({
-                execute: 'server.log',
-                log: logEntry
-            });
-        } else if (process.send && process.connected) {
-            try {
-                process.send({
-                    execute: 'server.log',
-                    log: logEntry
-                });
-            } catch (err) {
-                originalConsole.error('[@cocreate/cluster] [WORKER LOG IPC ERROR]', err.message);
-            }
-        }
-    } else {
-        // Primary Process: Append directly to local log queue
-        enqueueLog(logEntry);
-    }
+    void persistLog(logEntry);
 }
 
 /**
- * Handles incoming IPC log entries dispatched from cluster workers.
+ * Pushes one log entry into this process's State record in the database.
  *
- * @param {Object} logEntry - Received log object
+ * @param {Object} logEntry - Log item to persist
  */
-export function handleIncomingWorkerLog(logEntry) {
-    if (!server?.isPrimary || !logEntry) return;
-    enqueueLog(logEntry);
-}
-
-/**
- * Enqueues a log entry into the processing queue and checks threshold conditions.
- *
- * @param {Object} logEntry - Log item to queue
- */
-export function enqueueLog(logEntry) {
-    logQueue.push(logEntry);
-
-    // Immediately flush if queue hits batch limit or if an error level log is emitted
-    if (logQueue.length >= logConfig.maxBatchSize || logEntry.level === 'error') {
-        save();
-    }
-}
-
-/**
- * Configures interval timer for periodic buffer flushing on the primary node.
- */
-function setupFlushTimer() {
-    if (!server?.isPrimary) return;
-
-    if (flushTimer) {
-        clearInterval(flushTimer);
+function persistLog(logEntry) {
+    if (!server?.db?.execute) {
+        originalConsole.error('[@cocreate/log] Cannot persist process log: DB is unavailable.');
+        return Promise.resolve();
     }
 
-    flushTimer = setInterval(() => {
-        save();
-    }, logConfig.flushIntervalMs);
-
-    if (flushTimer.unref) {
-        flushTimer.unref();
-    }
-}
-
-/**
- * Flushes pending log items from the queue to the database server object ring buffer.
- */
-export async function save() {
-    if (!server?.isPrimary || logQueue.length === 0 || isLoggingInternal) return;
-
-    isLoggingInternal = true;
-
-    try {
-        const pendingLogs = [...logQueue];
-        logQueue = [];
-
-        // Maintain capped ring buffer of recent logs on Primary
-        recentLogs = [...recentLogs, ...pendingLogs].slice(-logConfig.maxLogs);
-
-        // Persist updated log ring buffer to the server object in DB
-        await server.db.execute({
+    const statePath = server.isPrimary ? 'primary' : `worker${server.workerId ?? 1}`;
+    let pending;
+    pending = Promise.resolve().then(async () => {
+        const response = await server.db.execute({
             execute: 'db.object.update',
             array: 'servers',
-            object: { uuid: server.id, logs: recentLogs },
+            object: {
+                uuid: server.id,
+                $push: { [`${statePath}.logs`]: logEntry }
+            },
             upsert: true,
             organizationId: server.organizationId,
             host: server.host
         });
-    } finally {
-        isLoggingInternal = false;
+        const errors = Array.isArray(response?.error)
+            ? response.error
+            : response?.error ? [response.error] : [];
+        if (!response || response.success === false || errors.length) {
+            throw new Error(errors.map(error => error?.message || String(error)).join('; ') ||
+                'Database rejected the log update');
+        }
+    }).catch(error => {
+        originalConsole.error('[@cocreate/log] Failed to persist process log:', error.message);
+    }).finally(() => pendingWrites.delete(pending));
+    pendingWrites.add(pending);
+    return pending;
+}
+
+/** Waits for all log writes already started by this process. */
+export async function save() {
+    while (pendingWrites.size) {
+        await Promise.all([...pendingWrites]);
     }
 }
 
-/**
- * Starts or resumes the logging service (patches console and sets flush timer).
- */
+/** Starts or resumes process-local console capture. */
 export function start() {
     patchConsole();
-    setupFlushTimer();
 }
 
 /**
- * Stops or pauses the logging service (flushes remaining queue, stops timer, unpatches console).
+ * Stops or pauses this process's logging service.
  *
  * @returns {Promise<void>}
  */
 export async function stop() {
-    if (flushTimer) {
-        clearInterval(flushTimer);
-        flushTimer = null;
-    }
-
-    // Perform final sync/flush of any queued logs before shutting down console listeners
-    if (logQueue.length > 0) {
-        await save();
-    }
-
+    await save();
     unpatchConsole();
 }
 
@@ -274,33 +163,14 @@ export async function stop() {
  * Initializes the LogManager service and starts logging.
  *
  * @param {Object} serverInstance - Core server instance
- * @returns {Promise<Object>} Initialized module functions and data references
+ * @returns {Promise<Function>} Callable logger with save, start, and stop methods
  */
 export async function init(serverInstance) {
     server = serverInstance;
-    server.log = log;
-
-    await loadLogConfig();
-    if (server.isPrimary) {
-        await server.db.execute({
-            execute: 'db.object.update',
-            array: 'servers',
-            object: { uuid: server.id, logs: [] },
-            upsert: true,
-            organizationId: server.organizationId,
-            host: server.host
-        });
-    }
-    setupIPCListeners();
     start();
 
-    return {
-        config: logConfig,
-        recentLogs,
-        save,
-        start,
-        stop
-    };
+    Object.assign(log, { save, start, stop });
+    return log;
 }
 
 export default {

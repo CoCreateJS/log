@@ -1,10 +1,9 @@
 # CoCreate Log
 
 `@cocreate/log` provides separate server and browser logging implementations
-behind one package contract. The server implementation preserves the existing
-Cluster logger, including console capture, worker relay, and server-state
-persistence. The browser implementation is opt-in and is not initialized by
-CoCreate Client.
+behind one package contract. The server implementation captures and persists
+console output independently in each server process. The browser implementation
+is opt-in and is not initialized by CoCreate Client.
 
 See the [architecture](specifications/architecture.md) and [API contract](specifications/api.md).
 
@@ -27,15 +26,17 @@ Explicit subpath imports are available as `@cocreate/log/server` and
 
 ## Server
 
-Cluster initializes the server implementation with its server instance:
+The server initializes the implementation with its server instance:
 
 ```js
 this.log = await Log.init(this);
 ```
 
-This retains the current server behavior and configuration. The server logger
-captures console output, relays worker entries to the primary process, batches
-them, and persists the recent log ring buffer through the server CRUD service.
+Initialization returns the callable process-local logger with `save()`,
+`start()`, and `stop()` attached. Each log entry is pushed directly through DB
+into `primary.logs` or its process's `worker<ID>.logs` field on the server State
+record. DB handles the mutation and its persistence oplog; Log adds no batch
+queue, log file, Send relay, or IPC relay.
 
 ## Client (available, not yet consumed)
 

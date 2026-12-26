@@ -5,9 +5,11 @@ by package export conditions. The Node and default exports resolve to
 `src/server.js`; browser bundlers resolve to `src/client.js`. Explicit
 `@cocreate/log/server` and `@cocreate/log/client` subpaths are also available.
 
-The server implementation preserves the logger previously owned by Cluster.
-It captures console output, relays worker entries to the primary process, and
-persists a bounded recent-log buffer through server CRUD.
+The server implementation captures console output independently in each
+process. The primary persists its entries under `primary.logs`; each worker
+persists its entries under its own `worker<ID>.logs` State record. Each process
+pushes entries through DB directly. DB owns mutation distribution and its
+persistence oplog; Log has no secondary queue or transport relay.
 
 The client implementation is opt-in and is not initialized by CoCreate Client.
 It filters reports by configured stack path fragments, captures error-level

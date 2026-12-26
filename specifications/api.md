@@ -3,9 +3,10 @@
 ## Server entry
 
 The server default export exposes `init(serverInstance)`. Initialization
-preserves Cluster's current behavior: it attaches `server.log`, loads logger
-configuration, starts console capture, relays worker logs, and flushes recent
-logs through server CRUD.
+attaches the process-local `server.log` function, starts console capture, and
+pushes each captured entry through DB. Workers
+write to their own `worker<ID>.logs` field; the primary writes to
+`primary.logs`. DB owns distributed propagation and persistence logging.
 
 ## Client entry
 
